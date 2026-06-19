@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from mcp.server.fastmcp import FastMCP
+
+from services.jira_service import JiraService
+from services.confluence_service import ConfluenceService
+
+
+@lru_cache(maxsize=1)
+def _jira() -> JiraService:
+    return JiraService()
+
+
+@lru_cache(maxsize=1)
+def _confluence() -> ConfluenceService:
+    return ConfluenceService()
+
+
+def register_jira_tools(mcp: FastMCP) -> None:
+
+    @mcp.tool()
+    def get_user_story(issue_key: str) -> str:
+        """
+        Fetch a Jira user story and return its full details including
+        summary, description, acceptance criteria, labels, and priority.
+
+        Args:
+            issue_key: Jira issue key (e.g. US-123, PROJ-456)
+        """
+        try:
+            story = _jira().get_issue(issue_key)
+        except Exception as exc:
+            return f"Error fetching issue {issue_key}: {exc}"
+
+        lines = [
+            f"# User Story: {story.issue_key}",
+            "",
+            f"**Summary:** {story.summary}",
+            f"**Priority:** {story.priority}",
+            f"**Status:** {story.status}",
+        ]
+
+        if story.assignee:
+            lines.append(f"**Assignee:** {story.assignee}")
+        if story.reporter:
+            lines.append(f"**Reporter:** {story.reporter}")
+        if story.labels:
+            lines.append(f"**Labels:** {', '.join(story.labels)}")
+        if story.story_points is not None:
+            lines.append(f"**Story Points:** {story.story_points}")
+        if story.epic_link:
+            lines.append(f"**Epic:** {story.epic_link}")
+
+        lines.append("")
+        lines.append("## Description")
+        lines.append(story.description or "_No description provided._")
+
+        lines.append("")
+        lines.append("## Acceptance Criteria")
+        if story.acceptance_criteria:
+            for i, ac in enumerate(story.acceptance_criteria, 1):
+                lines.append(f"{i}. {ac}")
+        else:
+            lines.append("_No explicit acceptance criteria found in the description._")
+
+        return "\n".join(lines)
+
+    @mcp.tool()
+    def get_requirement_context(issue_key: str) -> str:
+        """
+        Build a unified requirement context by merging the Jira user story
+        with related Confluence documentation pages.
+
+        Process:
+        1. Fetch the Jira story
+        2. Extract meaningful keywords
+        3. Search Confluence for related pages
+        4. Merge all content into a single context document
+
+        Args:
+            issue_key: Jira issue key (e.g. US-123)
+        """
+        try:
+            story = _jira().get_issue(issue_key)
+        except Exception as exc:
+            return f"Error fetching Jira issue {issue_key}: {exc}"
+
+        keywords = _jira().extract_keywords(story)
+
+        confluence_results: list[dict] = []
+        try:
+            search_term = " ".join(keywords[:5])
+            confluence_results = _confluence().search(search_term, limit=5)
+        except Exception as exc:
+            confluence_results = [{"title": "Unavailable", "url": "", "content": str(exc)}]
+
+        lines = [
+            f"# Unified Requirement Context: {issue_key}",
+            "",
+            "## Jira User Story",
+            story.to_context_string(),
+            "",
+            f"## Keywords Extracted",
+            ", ".join(keywords),
+            "",
+            "## Related Confluence Pages",
+        ]
+
+        if not confluence_results:
+            lines.append("_No related Confluence pages found._")
+        else:
+            for page in confluence_results:
+                lines.append(f"\n### {page['title']}")
+                if page["url"]:
+                    lines.append(f"URL: {page['url']}")
+                lines.append(page["content"])
+
+        return "\n".join(lines)
