@@ -1,7 +1,7 @@
 """
 QA Assistant MCP Server
 
-Provides Claude Desktop / Claude Code with tools to:
+Provides Claude with tools to:
 - Read Jira user stories and Confluence documentation
 - Generate test scenarios, test cases, RTM, coverage analysis, and test summary reports
 """
@@ -20,8 +20,8 @@ mcp = FastMCP(
     instructions=(
         "You are a QA Assistant integrated with Jira and Confluence. "
         "Use the available tools to fetch user stories, search documentation, "
-        "and generate professional QA artifacts including test scenarios, "
-        "test cases, RTM, coverage analysis, and test summary reports."
+        "and generate professional QA artifacts including test scenarios, test cases, "
+        "RTM, coverage analysis, and test summary reports."
     ),
 )
 

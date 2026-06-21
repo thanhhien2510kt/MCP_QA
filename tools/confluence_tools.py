@@ -46,8 +46,8 @@ def register_confluence_tools(mcp: FastMCP) -> None:
             lines.append("")
             content = page["content"].strip()
             if content:
-                excerpt = content[:1500]
-                if len(content) > 1500:
+                excerpt = content[:8000]
+                if len(content) > 8000:
                     excerpt += "\n\n_[Content truncated — page has more content]_"
                 lines.append(excerpt)
             else:

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "qa-assistant": {
+      "command": "E:\\Testing\\MCP\\MCP_Skill\\.venv\\Scripts\\python.exe",
+      "args": [
+        "E:\\Testing\\MCP\\MCP_Skill\\server.py"
+      ]
+    }
+  }
+}

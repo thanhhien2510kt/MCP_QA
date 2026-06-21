@@ -28,7 +28,7 @@ class JiraService:
             url=url,
             username=email,
             password=token,
-            cloud=True,
+            cloud=False,
         )
         self._base_url = url
 
@@ -124,6 +124,54 @@ class JiraService:
                     break
 
         return criteria
+
+    def get_project_bugs(
+        self,
+        project_key: str,
+        max_results: int = 100,
+        status: str = "",
+    ) -> list[dict]:
+        jql = f'project = "{project_key}" AND issuetype = Bug'
+        if status:
+            jql += f' AND status = "{status}"'
+        jql += " ORDER BY priority ASC, created DESC"
+
+        result = self.client.jql(jql, limit=max_results)
+        issues = result.get("issues", [])
+
+        bugs: list[dict] = []
+        for issue in issues:
+            fields = issue.get("fields", {})
+            priority_obj = fields.get("priority") or {}
+            status_obj = fields.get("status") or {}
+            assignee_obj = fields.get("assignee") or {}
+            reporter_obj = fields.get("reporter") or {}
+            resolution_obj = fields.get("resolution") or {}
+
+            description_text = self._parse_description(fields.get("description") or "")
+            components = [c.get("name", "") for c in (fields.get("components") or [])]
+            fix_versions = [v.get("name", "") for v in (fields.get("fixVersions") or [])]
+
+            created = (fields.get("created") or "")[:10]
+            updated = (fields.get("updated") or "")[:10]
+
+            bugs.append({
+                "key": issue.get("key", ""),
+                "summary": fields.get("summary", ""),
+                "priority": priority_obj.get("name", "Medium"),
+                "status": status_obj.get("name", ""),
+                "assignee": assignee_obj.get("displayName") if assignee_obj else "Unassigned",
+                "reporter": reporter_obj.get("displayName") if reporter_obj else "",
+                "created": created,
+                "updated": updated,
+                "resolution": resolution_obj.get("name", "Unresolved") if resolution_obj else "Unresolved",
+                "labels": fields.get("labels", []),
+                "components": components,
+                "fix_versions": fix_versions,
+                "description": description_text[:300] if description_text else "",
+            })
+
+        return bugs
 
     def extract_keywords(self, story: UserStory) -> list[str]:
         text = f"{story.summary} {story.description or ''}"

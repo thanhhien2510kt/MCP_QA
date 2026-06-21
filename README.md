@@ -109,7 +109,7 @@ Add to your Claude Desktop config file:
 {
   "mcpServers": {
     "qa-assistant": {
-      "command": "python",
+      "command": "E:\\Testing\\MCP\\MCP_QA1\\.venv\\Scripts\\python.exe",
       "args": ["C:\\full\\path\\to\\qa-mcp\\server.py"],
       "env": {
         "JIRA_URL": "https://your-domain.atlassian.net",

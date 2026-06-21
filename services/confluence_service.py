@@ -26,7 +26,7 @@ class ConfluenceService:
             url=url,
             username=email,
             password=token,
-            cloud=True,
+            cloud=False,
         )
         self._base_url = url
 
@@ -60,7 +60,7 @@ class ConfluenceService:
                 results.append({
                     "title": title,
                     "url": url,
-                    "content": text[:3000],
+                    "content": text[:15000],
                 })
         except Exception as exc:
             results.append({
