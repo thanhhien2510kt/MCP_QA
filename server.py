@@ -29,11 +29,15 @@ from tools.jira_tools import register_jira_tools
 from tools.confluence_tools import register_confluence_tools
 from tools.testcase_tools import register_testcase_tools
 from tools.report_tools import register_report_tools
+from tools.gdrive_tools import register_gdrive_tools
+from tools.change_impact_tools import register_change_impact_tools
 
 register_jira_tools(mcp)
 register_confluence_tools(mcp)
 register_testcase_tools(mcp)
 register_report_tools(mcp)
+register_gdrive_tools(mcp)
+register_change_impact_tools(mcp)
 
 
 if __name__ == "__main__":
