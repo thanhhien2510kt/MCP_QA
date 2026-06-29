@@ -3,183 +3,144 @@ from __future__ import annotations
 import io
 import json
 import os
-import re
-from urllib.parse import urlparse, parse_qs
+from typing import Dict, List
 
-from dotenv import load_dotenv
-from google.oauth2.service_account import Credentials
+import openpyxl
+from docx import Document
+from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 
-load_dotenv()
-
-_SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
-
-_MIME_EXPORT_MAP = {
-    "application/vnd.google-apps.document": "text/plain",
-    "application/vnd.google-apps.spreadsheet": "text/csv",
-    "application/vnd.google-apps.presentation": "text/plain",
-}
-
-_MIME_LABEL = {
-    "application/vnd.google-apps.document": "Google Doc",
-    "application/vnd.google-apps.spreadsheet": "Google Sheet",
-    "application/vnd.google-apps.presentation": "Google Slides",
-    "application/vnd.google-apps.folder": "Folder",
-    "application/pdf": "PDF",
-    "text/plain": "Text",
-    "text/csv": "CSV",
-}
-
-# ---------------------------------------------------------------------------
-# URL → ID parser
-# Supports all common Google Drive / Docs / Sheets / Slides URL formats
-# ---------------------------------------------------------------------------
-_PATTERNS = [
-    # drive.google.com/drive/folders/<ID>
-    r"drive\.google\.com/drive(?:/u/\d+)?/folders/([a-zA-Z0-9_-]+)",
-    # drive.google.com/file/d/<ID>
-    r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)",
-    # docs.google.com/document/d/<ID>
-    r"docs\.google\.com/document/d/([a-zA-Z0-9_-]+)",
-    # docs.google.com/spreadsheets/d/<ID>
-    r"docs\.google\.com/spreadsheets/d/([a-zA-Z0-9_-]+)",
-    # docs.google.com/presentation/d/<ID>
-    r"docs\.google\.com/presentation/d/([a-zA-Z0-9_-]+)",
-]
-
-
-def parse_drive_id(url_or_id: str) -> str:
-    """
-    Accept either a raw Drive ID or any Google Drive/Docs/Sheets/Slides URL
-    and return the bare file/folder ID.
-    """
-    url_or_id = url_or_id.strip()
-
-    # Check ?id= query param (drive.google.com/open?id=XXX)
-    parsed = urlparse(url_or_id)
-    qs = parse_qs(parsed.query)
-    if "id" in qs:
-        return qs["id"][0]
-
-    # Try regex patterns
-    for pattern in _PATTERNS:
-        m = re.search(pattern, url_or_id)
-        if m:
-            return m.group(1)
-
-    # Assume it's already a raw ID (no slashes, reasonable length)
-    return url_or_id
-
-
-# ---------------------------------------------------------------------------
-# Credentials
-# ---------------------------------------------------------------------------
-
-def _build_credentials() -> Credentials:
-    sa_file = os.getenv("GDRIVE_SERVICE_ACCOUNT_FILE", "").strip()
-    sa_json = os.getenv("GDRIVE_SERVICE_ACCOUNT_JSON", "").strip()
-
-    if sa_file:
-        return Credentials.from_service_account_file(sa_file, scopes=_SCOPES)
-    if sa_json:
-        info = json.loads(sa_json)
-        return Credentials.from_service_account_info(info, scopes=_SCOPES)
-
-    raise EnvironmentError(
-        "Google Drive credentials not found. Set GDRIVE_SERVICE_ACCOUNT_FILE "
-        "or GDRIVE_SERVICE_ACCOUNT_JSON in your .env file."
-    )
-
-
-# ---------------------------------------------------------------------------
-# Service
-# ---------------------------------------------------------------------------
 
 class GDriveService:
+    _SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
+
+    _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    _GDOC_MIME = "application/vnd.google-apps.document"
+    _GSHEET_MIME = "application/vnd.google-apps.spreadsheet"
+
+    _SEARCHABLE_MIMES = [
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.google-apps.document",
+        "application/vnd.google-apps.spreadsheet",
+    ]
+
     def __init__(self) -> None:
-        creds = _build_credentials()
-        self._drive = build("drive", "v3", credentials=creds, cache_discovery=False)
+        sa_file = os.getenv("GDRIVE_SERVICE_ACCOUNT_FILE", "")
+        sa_json = os.getenv("GDRIVE_SERVICE_ACCOUNT_JSON", "")
 
-    # ------------------------------------------------------------------
-    # Get metadata for a single file or folder
-    # ------------------------------------------------------------------
-    def get_metadata(self, file_id: str) -> dict:
-        return (
-            self._drive.files()
-            .get(
-                fileId=file_id,
-                fields="id, name, mimeType, modifiedTime, size, webViewLink, parents",
+        if sa_file:
+            creds = service_account.Credentials.from_service_account_file(
+                sa_file, scopes=self._SCOPES
             )
-            .execute()
-        )
-
-    # ------------------------------------------------------------------
-    # List files inside a folder
-    # ------------------------------------------------------------------
-    def list_files(self, folder_id: str = "root", max_results: int = 50) -> list[dict]:
-        query = f"'{folder_id}' in parents and trashed = false"
-        fields = "files(id, name, mimeType, modifiedTime, size, webViewLink)"
-
-        response = (
-            self._drive.files()
-            .list(q=query, pageSize=max_results, fields=fields)
-            .execute()
-        )
-        return response.get("files", [])
-
-    # ------------------------------------------------------------------
-    # Search files
-    # ------------------------------------------------------------------
-    def search_files(self, query: str, max_results: int = 20) -> list[dict]:
-        safe = query.replace("'", "\\'")
-        q = (
-            f"(name contains '{safe}' or fullText contains '{safe}') "
-            "and trashed = false"
-        )
-        fields = "files(id, name, mimeType, modifiedTime, webViewLink)"
-
-        response = (
-            self._drive.files()
-            .list(q=q, pageSize=max_results, fields=fields)
-            .execute()
-        )
-        return response.get("files", [])
-
-    # ------------------------------------------------------------------
-    # Read file content
-    # ------------------------------------------------------------------
-    def read_file(self, file_id: str, max_chars: int = 8000) -> str:
-        meta = self.get_metadata(file_id)
-        mime = meta.get("mimeType", "")
-        name = meta.get("name", file_id)
-
-        if mime == "application/vnd.google-apps.folder":
-            return f"'{name}' là một Folder, không phải file. Dùng gdrive_list_files để xem nội dung."
-
-        export_mime = _MIME_EXPORT_MAP.get(mime)
-        buf = io.BytesIO()
-
-        if export_mime:
-            request = self._drive.files().export_media(fileId=file_id, mimeType=export_mime)
+        elif sa_json:
+            info = json.loads(sa_json)
+            creds = service_account.Credentials.from_service_account_info(
+                info, scopes=self._SCOPES
+            )
         else:
-            request = self._drive.files().get_media(fileId=file_id)
+            raise EnvironmentError(
+                "Missing Google Drive credentials. Set GDRIVE_SERVICE_ACCOUNT_FILE "
+                "(path to service account JSON file) or GDRIVE_SERVICE_ACCOUNT_JSON "
+                "(JSON content as string) in your .env file."
+            )
 
-        downloader = MediaIoBaseDownload(buf, request)
-        done = False
-        while not done:
-            _, done = downloader.next_chunk()
+        self._service = build("drive", "v3", credentials=creds, cache_discovery=False)
 
-        raw = buf.getvalue()
+    def search_documents(
+        self, keyword: str, folder_id: str = "", limit: int = 5
+    ) -> List[Dict[str, str]]:
+        limit = min(max(1, limit), 10)
+        results: List[Dict[str, str]] = []
         try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            text = raw.decode("latin-1", errors="replace")
+            mime_filter = " or ".join(f"mimeType = '{m}'" for m in self._SEARCHABLE_MIMES)
+            # Escape single quotes in keyword to prevent query injection
+            safe_keyword = keyword.replace("'", "\\'")
+            q = f"fullText contains '{safe_keyword}' and ({mime_filter}) and trashed = false"
+            if folder_id:
+                q += f" and '{folder_id}' in parents"
 
-        truncated = text[:max_chars]
-        suffix = (
-            f"\n\n[Truncated — showing {max_chars:,} of {len(text):,} chars]"
-            if len(text) > max_chars
-            else ""
-        )
-        return f"# {name}\n\n{truncated}{suffix}"
+            resp = (
+                self._service.files()
+                .list(
+                    q=q,
+                    pageSize=limit,
+                    fields="files(id,name,mimeType,webViewLink)",
+                )
+                .execute()
+            )
+
+            for f in resp.get("files", []):
+                content = self._get_file_content(f["id"], f["mimeType"])
+                results.append({
+                    "title": f["name"],
+                    "url": f.get("webViewLink", ""),
+                    "content": content[:15000],
+                })
+
+        except Exception as exc:
+            results.append({
+                "title": "Google Drive Search Error",
+                "url": "",
+                "content": f"Could not search Google Drive: {exc}",
+            })
+        return results
+
+    def _get_file_content(self, file_id: str, mime_type: str) -> str:
+        try:
+            if mime_type == self._GDOC_MIME:
+                data = (
+                    self._service.files()
+                    .export(fileId=file_id, mimeType="text/plain")
+                    .execute()
+                )
+                return data.decode("utf-8") if isinstance(data, bytes) else str(data)
+
+            if mime_type == self._GSHEET_MIME:
+                data = (
+                    self._service.files()
+                    .export(fileId=file_id, mimeType=self._XLSX_MIME)
+                    .execute()
+                )
+                return self._extract_xlsx(data if isinstance(data, bytes) else data.encode())
+
+            # Uploaded .docx or .xlsx — download directly
+            request = self._service.files().get_media(fileId=file_id)
+            buf = io.BytesIO()
+            downloader = MediaIoBaseDownload(buf, request)
+            done = False
+            while not done:
+                _, done = downloader.next_chunk()
+            buf.seek(0)
+            raw = buf.read()
+
+            if mime_type == self._DOCX_MIME:
+                return self._extract_docx(raw)
+            if mime_type == self._XLSX_MIME:
+                return self._extract_xlsx(raw)
+            return ""
+
+        except Exception as exc:
+            return f"Could not read file {file_id}: {exc}"
+
+    def _extract_docx(self, data: bytes) -> str:
+        doc = Document(io.BytesIO(data))
+        paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        return "\n".join(paragraphs)
+
+    def _extract_xlsx(self, data: bytes) -> str:
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+        parts: List[str] = []
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            parts.append(f"Sheet: {sheet_name}")
+            for i, row in enumerate(ws.iter_rows(values_only=True)):
+                if i >= 100:
+                    parts.append("... (truncated at 100 rows)")
+                    break
+                row_text = " | ".join("" if c is None else str(c) for c in row)
+                if row_text.strip(" |"):
+                    parts.append(row_text)
+        return "\n".join(parts)

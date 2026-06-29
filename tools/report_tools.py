@@ -5,6 +5,7 @@ from mcp.server.fastmcp import FastMCP
 
 from services.jira_service import JiraService
 from services.confluence_service import ConfluenceService
+from services.ai_service import AIService
 
 
 @lru_cache(maxsize=1)
@@ -15,6 +16,11 @@ def _jira() -> JiraService:
 @lru_cache(maxsize=1)
 def _confluence() -> ConfluenceService:
     return ConfluenceService()
+
+
+@lru_cache(maxsize=1)
+def _ai() -> AIService:
+    return AIService()
 
 
 def _build_context(issue_key: str) -> str:
@@ -42,8 +48,7 @@ def register_report_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     def generate_test_summary(issue_key: str) -> str:
         """
-        Fetch requirement context for a Jira user story and return it with
-        instructions for generating a complete executive test summary report.
+        Generate a complete executive test summary report for a Jira user story.
 
         The report includes:
         - Executive Summary (business language)
@@ -52,49 +57,33 @@ def register_report_tools(mcp: FastMCP) -> None:
         - Test Recommendations (specific actions before release)
         - Release Readiness Assessment (Ready / Conditional / Not Ready)
 
+        This tool internally generates test cases and coverage analysis,
+        then synthesizes them into a management-ready report.
+
         Args:
             issue_key: Jira issue key (e.g. US-123)
         """
         try:
             context = _build_context(issue_key)
-            story = _jira().get_issue(issue_key)
         except Exception as exc:
             return f"Error building context for {issue_key}: {exc}"
 
-        header = "\n".join([
-            "# Test Summary Report",
+        try:
+            test_cases = _ai().generate_test_cases(context)
+            coverage = _ai().analyze_coverage(context, test_cases)
+            summary = _ai().generate_summary(context, test_cases, coverage)
+        except Exception as exc:
+            return f"Error generating test summary: {exc}"
+
+        story = _jira().get_issue(issue_key)
+
+        header_lines = [
+            f"# Test Summary Report",
             f"**Issue:** {issue_key}  |  **{story.summary}**",
             f"**Priority:** {story.priority}  |  **Status:** {story.status}",
             "",
             "---",
             "",
-        ])
+        ]
 
-        return f"""{header}## Requirement Context
-
-{context}
-
----
-
-You are a QA Manager preparing an executive test summary.
-Based on the requirement context above, first generate comprehensive test cases and analyze coverage,
-then produce the full executive test summary report structured as:
-
-## Executive Summary
-(2-3 sentences for business stakeholders)
-
-## Coverage Metrics
-- Total Test Cases: N
-- By Type: Positive: N | Negative: N | Boundary: N | Validation: N | Permission: N
-- Requirement Coverage: XX%
-
-## Key Risks
-(bullet list, ordered by severity)
-
-## Test Recommendations
-(numbered list of actions before release)
-
-## Release Readiness
-**Status:** Ready | Conditional | Not Ready
-**Rationale:** (one sentence)
-"""
+        return "\n".join(header_lines) + summary
